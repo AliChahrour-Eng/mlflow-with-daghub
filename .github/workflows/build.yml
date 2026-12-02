@@ -1,0 +1,88 @@
+
+name: Build FastAPI ML Application
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Build Docker image
+        env:
+          MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ vars.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+
+        run: |
+          docker build --no-cache \
+            --build-arg MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
+            --build-arg MLFLOW_TRACKING_USERNAME="$MLFLOW_TRACKING_USERNAME" \
+            --secret id=mlflow_token,env=MLFLOW_TRACKING_PASSWORD \
+            -t digits-api:v1 .
+
+      - name: Start Docker container
+        run: |
+          docker run -d \
+            --name digits-api \
+            -p 8000:8000 \
+            digits-api:v1
+
+      - name: Test prediction endpoint
+        run: |
+          python3 - <<'PY'
+          import json
+          import time
+          import urllib.request
+
+          payload = json.dumps({
+              "pixels": [0] * 64
+          }).encode()
+
+          for attempt in range(30):
+              try:
+                  request = urllib.request.Request(
+                      "http://localhost:8000/predict",
+                      data=payload,
+                      headers={
+                          "Content-Type": "application/json"
+                      },
+                      method="POST"
+                  )
+
+                  with urllib.request.urlopen(
+                      request, timeout=10
+                  ) as response:
+                      result = json.load(response)
+
+                  assert 0 <= result["prediction"] <= 9
+                  assert "model_version" in result
+
+                  print("Prediction test passed:", result)
+                  break
+
+              except Exception:
+                  if attempt == 29:
+                      raise
+                  time.sleep(2)
+          PY
+
+      - name: Show container logs
+        if: ${{ always() }}
+        run: docker logs digits-api || true
+
+      - name: Stop container
+        if: ${{ always() }}
+        run: docker rm -f digits-api || true

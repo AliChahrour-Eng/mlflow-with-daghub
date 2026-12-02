@@ -6,3 +6,9 @@ mlartifacts/
 *.db
 __MACOSX/
 .env
+model/
+model_version.txt
+.env
+.env.*
+mlflow.db*
+.dvc/config.local
